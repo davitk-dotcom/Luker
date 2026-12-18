@@ -1,11 +1,14 @@
 import { execFile as nodeExecFile } from 'node:child_process';
 import os from 'node:os';
+import { buildProxyEnvForUrl } from '../request-proxy.js';
 
 // Keyless web search through the WebRouter CLI (https://github.com/Nimbleway/webrouter), run with uvx.
 // The child process gets only the environment variables below, so no API key from Luker's environment reaches it.
 export const WEBROUTER_PACKAGE = 'webrouter>=0.19,<0.20';
 const MAX_QUERY_CHARS = 2000;
 const TIMEOUT_MS = 30_000;
+// WebRouter reaches several search hosts, so the proxy is resolved for a generic HTTPS URL.
+const PROXY_PROBE_URL = 'https://example.com';
 const ENV_ALLOWLIST = [
     'PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SYSTEMROOT',
     // Windows: uv keeps its cache and managed Pythons here.
@@ -50,13 +53,16 @@ export function webRouterArgs(query, maxResults) {
 /**
  * Runs one WebRouter search and returns its raw result rows ({ title, url, description, content }).
  */
-export function runWebRouterSearch({ query, maxResults, execFile = nodeExecFile, env = process.env, platform = process.platform }) {
+export async function runWebRouterSearch({ query, maxResults, execFile = nodeExecFile, env = process.env, platform = process.platform, proxyEnv = buildProxyEnvForUrl }) {
     const clipped = Array.from(String(query)).slice(0, MAX_QUERY_CHARS).join('');
+    // Like Luker's git children: a system or desktop proxy only installs a Node agent, so add it as
+    // proxy variables first, then apply the allowlist.
+    const source = (await proxyEnv(PROXY_PROBE_URL)) ?? env;
     return new Promise((resolve, reject) => {
         execFile('uvx', webRouterArgs(clipped, maxResults), {
             // Run from the temp dir, not Luker's data directory, so no .env file sits next to the child.
             cwd: os.tmpdir(),
-            env: webRouterEnv(env, platform),
+            env: webRouterEnv(source, platform),
             timeout: TIMEOUT_MS,
             maxBuffer: 4 * 1024 * 1024,
             windowsHide: true,

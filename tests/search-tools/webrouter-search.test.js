@@ -19,6 +19,8 @@ const OUTPUT = JSON.stringify({
     ],
 });
 
+const noProxy = async () => null;
+
 function fakeExec(result, calls = []) {
     return (file, args, options, callback) => {
         calls.push({ file, args, options });
@@ -45,7 +47,7 @@ describe('webrouter provider', () => {
 
     test('runs uvx from the temp dir with fixed arguments and the query after --', async () => {
         const calls = [];
-        await runWebRouterSearch({ query: '--help; rm -rf /', maxResults: 5, execFile: fakeExec({ stdout: OUTPUT }, calls), env: { PATH: '/bin', NIMBLE_API_KEY: 'k' } });
+        await runWebRouterSearch({ query: '--help; rm -rf /', maxResults: 5, proxyEnv: noProxy, execFile: fakeExec({ stdout: OUTPUT }, calls), env: { PATH: '/bin', NIMBLE_API_KEY: 'k' } });
         expect(calls[0].file).toBe('uvx');
         expect(calls[0].args).toEqual(webRouterArgs('--help; rm -rf /', 5));
         expect(calls[0].args.slice(-2)).toEqual(['--', '--help; rm -rf /']);
@@ -57,11 +59,18 @@ describe('webrouter provider', () => {
     });
 
     test('keeps only http(s) results and fills a missing title from the URL', async () => {
-        const rows = await runWebRouterSearch({ query: 'capybara', maxResults: 5, execFile: fakeExec({ stdout: OUTPUT }), env: {} });
+        const rows = await runWebRouterSearch({ query: 'capybara', maxResults: 5, proxyEnv: noProxy, execFile: fakeExec({ stdout: OUTPUT }), env: {} });
         expect(normalizeWebRouterResults(rows, 5)).toEqual([
             { title: 'Capybara', url: 'https://example.com/a', snippet: 'Large rodent' },
             { title: 'http://example.org/b', url: 'http://example.org/b', snippet: 'body text' },
         ]);
+    });
+
+    test('passes the resolved system proxy to the child while API keys stay out', async () => {
+        const calls = [];
+        const proxyEnv = async () => ({ PATH: '/bin', NIMBLE_API_KEY: 'k', HTTPS_PROXY: 'http://proxy:3128', https_proxy: 'http://proxy:3128', NO_PROXY: '' });
+        await runWebRouterSearch({ query: 'q', maxResults: 3, proxyEnv, execFile: fakeExec({ stdout: OUTPUT }, calls), env: { PATH: '/bin' }, platform: 'darwin' });
+        expect(calls[0].options.env).toEqual({ PATH: '/bin', HTTPS_PROXY: 'http://proxy:3128', https_proxy: 'http://proxy:3128', NO_PROXY: '' });
     });
 
     test('returns fixed error messages that never include stderr or the query', async () => {
@@ -73,7 +82,7 @@ describe('webrouter provider', () => {
             [{ stdout: `not json ${query}` }, WEBROUTER_ERRORS.invalidOutput],
         ];
         for (const [result, message] of cases) {
-            const error = await runWebRouterSearch({ query, maxResults: 3, execFile: fakeExec(result), env: {} }).catch(e => e);
+            const error = await runWebRouterSearch({ query, maxResults: 3, proxyEnv: noProxy, execFile: fakeExec(result), env: {} }).catch(e => e);
             expect(error.message).toBe(message);
             expect(error.message).not.toContain(query);
         }
